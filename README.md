@@ -10,7 +10,7 @@ these bounds. Unlike AUROC, it is sensitive to the spacing of scores, not
 just their ranking.
 
 Use the same functions for image-level detection and pixel-level localization.
-The core package needs only NumPy and SciPy. PyTorch and Anomalib are not required.
+The core package needs only NumPy and SciPy.
 
 ## Install
 
@@ -138,11 +138,9 @@ the normal mean from the anomaly mean gives the integral above without sorting
 a full ROC curve. The GPD fit is performed on rescaled excesses for numerical
 stability and converted back to the input units.
 
-The original Anomalib experiments used trapezoidal integration, additional
-scale fallbacks for zero MAD, and a small positive width for inverted bounds.
-Results can differ, especially for sparse, tied or degenerate scores. The
-paper settings correspond to `k1=2`, `upper_method="evt"`, `risk_q=0.01` in
-that prototype, not its old constructor defaults.
+The paper's experiments used trapezoidal integration and additional adjustments
+for zero MAD or inverted bounds. Results may differ, especially for
+small samples, tied scores or coincident bounds.
 
 ## Development
 
@@ -172,4 +170,4 @@ If you use Bounded AUKS in your research, please cite
 
 ## License
 
-[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+[Apache License 2.0](LICENSE).

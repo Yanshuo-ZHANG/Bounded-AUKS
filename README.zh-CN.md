@@ -8,7 +8,7 @@ Bounded AUKS 衡量模型区分异常和正常样本的能力。
 
 ## 安装与使用
 
-需要 Python 3.10 或更高版本。核心依赖只有 NumPy 和 SciPy，无需安装 Anomalib。
+需要 Python 3.10 或更高版本。核心依赖只有 NumPy 和 SciPy。
 
 ```bash
 python -m pip install "git+https://github.com/Yanshuo-ZHANG/Bounded-AUKS.git"
@@ -86,10 +86,9 @@ metric.reset()
 
 单个批次可以只有一类。适配器会保存所有分数和标签，直到调用 `reset()`，内存占用随样本或像素总数增长。
 
-## 与原实验代码的关系
+## 数值计算说明
 
-论文参数对应原实验的 `k1=2, upper_method="evt", risk_q=0.01`，不是旧类的默认配置。
-新版直接对经验阶梯曲线精确积分，无需排序构建完整 ROC 曲线。原实验使用梯形近似，并在 MAD 为零或上下界倒置时做了额外处理。
+本实现直接对经验阶梯曲线精确积分，无需排序构建完整 ROC 曲线。论文实验使用梯形近似，并在 MAD 为零或上下界倒置时做了额外处理。
 因此，在样本较少、大量同分或上界不高于下界时，结果可能不同。计算公式与开发说明见 [英文 README](README.md)。
 
 ## 引用
