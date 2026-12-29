@@ -144,13 +144,8 @@ accepts $0<q<1$ and, as in the experiments, does not cap `q` at $r$.
 
 Both metrics retain the initial ROC point at threshold 1, even if a prediction
 is exactly 1. This can affect tied or binary scores. Use continuous predictions,
-not thresholded labels. The theoretical range is $[-1,1]$; the experimental
-implementation does not clip numerical results. Very narrow bounds can be
+not thresholded labels. The theoretical range is $[-1,1]$. Very narrow bounds can be
 sensitive to floating-point precision.
-
-As a reference, the STFPM pixel-level evaluation on MVTec AD `bottle`
-(5,439,488 pixels) gives Bounded AUKS `0.5459327101707458` and AUKS@100%
-`0.22518903017044067` with the original predictions and experimental versions.
 
 ## Development
 
