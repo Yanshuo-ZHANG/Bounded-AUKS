@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use Bounded AUKS in your research, please cite the arXiv paper below."
+title: Bounded AUKS
+type: software
+authors:
+  - name: Bounded AUKS contributors
+repository-code: https://github.com/Yanshuo-ZHANG/Bounded-AUKS
+preferred-citation:
+  type: article
+  title: "Bounded AUKS: A Novel Evaluation Metric for Anomaly Detection via Bounded Area Under the Kolmogorov–Smirnov Curve"
+  authors:
+    - given-names: Yanshuo
+      family-names: Zhang
+    - given-names: Juan
+      family-names: Du
+  journal: "arXiv preprint arXiv:2611.04754"
+  year: 2026
+  doi: 10.48550/arXiv.2611.04754
+  url: https://arxiv.org/abs/2611.04754

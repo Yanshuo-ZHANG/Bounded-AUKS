@@ -1,0 +1,9 @@
+Bounded AUKS
+
+The original Anomalib-based AUKS prototype carried this notice:
+Copyright (C) 2022-2025 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+
+The standalone implementation replaces the prototype's ROC-based integration
+and Anomalib wrappers with direct empirical integration and optional TorchMetrics
+adapters.
