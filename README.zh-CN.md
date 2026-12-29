@@ -8,13 +8,16 @@ Bounded AUKS 衡量模型区分异常和正常样本的能力。
 
 ## 安装与使用
 
-需要 Python 3.10 或更高版本。核心依赖只有 NumPy 和 SciPy。
+需要 Python 3.10 或更高版本。函数和分批评估接口共用论文实验的 ROC 与梯形积分实现，依赖 NumPy、SciPy、PyTorch 和 TorchMetrics。无需 GPU。
 
 ```bash
 python -m pip install "git+https://github.com/Yanshuo-ZHANG/Bounded-AUKS.git"
 ```
 
-已有本地仓库时，在仓库根目录执行 `python -m pip install .` 即可。
+在本地仓库根目录可直接执行 `python -m pip install .`。
+要匹配论文实验环境，建议在新的 Python 3.10 环境中运行 `python -m pip install ".[paper]"`。
+该选项指定 NumPy 2.1.2、SciPy 1.15.3、PyTorch 2.5.1 和 TorchMetrics 1.8.1。
+仅使用 CPU 时，可先安装 CPU 版 PyTorch 2.5.1。
 
 ```python
 import numpy as np
@@ -22,38 +25,36 @@ from bounded_auks import bounded_auks_score, auks_score, estimate_bounds
 
 rng = np.random.default_rng(42)
 y_true = np.repeat([0, 1], [1000, 100])
-y_score = np.r_[rng.exponential(1, 1000), rng.exponential(1, 100) + 3]
+y_score = np.r_[rng.beta(2, 8, 1000), rng.beta(5, 3, 100)].astype(np.float32)
 
-# 不传参数即使用论文设置
-print(round(bounded_auks_score(y_true, y_score), 4))  # 约 0.6500
-print(round(auks_score(y_true, y_score), 4))          # 0.3864
+# 默认使用论文实验的 alpha=2.0 和 q=0.01
+print(bounded_auks_score(y_true, y_score))  # 0.7567845582962036
+print(auks_score(y_true, y_score))          # 0.3904441297054291
 
-# 使用论文的默认超参数，仅根据正常样本的分数估计上下界
+# 仅根据正常样本的分数估计上下界
 lower, upper = estimate_bounds(y_score[y_true == 0])
+print(lower, upper)  # 约为 0.3457045 和 0.5489803
 
 # 用 alpha 调整下界，用 q 调整上界
 score = bounded_auks_score(y_true, y_score, alpha=1.5, q=0.005)
 ```
 
-- `y_true`：正常为 0，异常为 1。完整评估集必须包含两类。0/255 掩码可先用 `mask > 0` 转换。
-- `y_score`：分数越高越异常，请使用有限的连续分数，不要提前二值化。函数不会自动做 sigmoid 或逐图归一化。
-- 形状：支持图像级 `(N,)`、像素级 `(N, H, W)` 等。忽略长度为 1 的维度后，标签和分数形状必须相同。
-- 返回值：Python `float`，范围为 `[-1, 1]`，越大越好。负值表示上下界之间的平均 FPR 高于平均 TPR。
-- `auks_score` 以所有分数的最小值和最大值为上下界，计算 AUKS@100%，等价于对两类分数一起做 min-max 归一化。所有分数相同时返回 0。
+- `y_true`：正常为 0，异常为 1。请使用同时包含两类样本的评估集。0/255 掩码可先用 `mask > 0` 转换。
+- `y_score`：分数越高越异常。复现论文时使用 `[0, 1]` 内的 `float32` 连续分数，不要提前二值化。如果任一分数超出该范围，`BinaryROC` 会对本次调用或本批次的**全部分数**应用 sigmoid。若模型输出 logits，建议先统一做 sigmoid，再分批评估。`estimate_bounds` 接收转换后的正常样本分数。
+- 形状：支持列表、NumPy 数组和 PyTorch 张量。忽略长度为 1 的维度后，标签与分数形状必须相同。例如 `(N,)` 与 `(N, 1)`，或 `(N, H, W)` 与 `(N, 1, H, W)`。
+- 返回值：两个函数均返回 Python `float`，越大越好。负值表示平均 FPR 高于平均 TPR。
 
 ## 上下界如何确定
 
 | 参数 | 论文默认值 | 含义 |
 | --- | ---: | --- |
 | `alpha` | `2.0` | 下界为正常分数的中位数加上 `alpha` 倍的未缩放中位绝对偏差（MAD）。要求非负。 |
-| `q` | `0.01` | 上界的 EVT 尾部风险概率。拟合有效时，`q` 越小，上界越高。它不是固定阈值，也不保证实际 FPR 等于 `q`。 |
+| `q` | `0.01` | EVT 上界的名义尾部风险概率。拟合有效时，`q` 越小，上界越高。它不是固定阈值，也不保证实际 FPR 等于 `q`。 |
 
-正常分数的第 90 百分位数为初始阈值。对严格超过该阈值的超额量拟合广义帕累托分布，位置参数固定为 0。
-要求 `0 < q < 1`，拟合时还要求 `q` 不超过实际超阈比例（通常约为 0.1）。
-
-超额量少于 5 个时，用正常分数最大值代替 EVT 上界，此时改变 `q` 不影响结果。拟合失败也使用该回退，并发出警告。
-若上界不高于下界，则在下界按“分数严格大于阈值”计算 TPR − FPR。
-例如，所有正常分数都相等时，结果就是超过该分数的异常样本比例。
+上界估计以正常分数的第 90 百分位数 $u$ 为初始阈值，对严格超过 $u$ 的原始超额量直接拟合广义帕累托分布（GPD），位置参数固定为 0。
+令 $r$ 为正常分数超过 $u$ 的实际比例，拟合的形状和尺度参数分别为 $\xi$ 和 $\sigma$。
+上界为 $U=u+(\sigma/\xi)[(q/r)^{-\xi}-1]$。当 $|\xi|<10^{-9}$ 时，使用 $U=u-\sigma\log(q/r)$。
+做尾部估计时建议选取 $0<q\le r$。与原实验一致，代码接受 $0<q<1$，不把 `q` 截断到 $r$。
 
 ## 像素级评估与 PyTorch
 
@@ -62,15 +63,13 @@ import numpy as np
 from bounded_auks import bounded_auks_score
 
 masks = np.array([[[0, 0], [0, 0]], [[0, 1], [1, 1]]])
-maps = np.array([[[0, 0], [0, 0]], [[4, 0], [2, 4]]])
-print(round(bounded_auks_score(masks, maps), 2))  # 0.30，小样本回退示例
+maps = np.array([[[0, 0.125], [0.25, 0.375]],
+                 [[0.75, 0.25], [0.5, 0.875]]], dtype=np.float32)
+print(bounded_auks_score(masks, maps))  # 约 0.30，小样本示例
 ```
 
-复现论文的评估方式时，先汇总**同一类别全部测试图像的所有像素**，包括异常图像中的正常像素。
+复现论文时，先汇总**同一类别全部测试图像的所有像素**，包括异常图像中的正常像素。
 每个类别计算一次，再对各类别的结果取平均。不要直接平均各批次的分数。
-
-函数可以直接接收 PyTorch 张量，计算在 CPU 上完成。如需分批累积，在仓库根目录执行
-`python -m pip install ".[torch]"`，然后使用 TorchMetrics 接口：
 
 ```python
 import torch
@@ -84,12 +83,22 @@ print(metric.compute().item())  # 1.0
 metric.reset()
 ```
 
-单个批次可以只有一类。适配器会保存所有分数和标签，直到调用 `reset()`，内存占用随样本或像素总数增长。
+单个批次可以只有一类。每批调用 `update`，最后调用一次 `compute`。指标会保留所有分数和标签，直到调用 `reset()`。
+处理大型分数图时，可用 `compute_on_cpu=True` 将累积数据保存在 CPU 上。GPD 拟合在 CPU 上完成。
 
-## 数值计算说明
+## 论文实验复现
 
-本实现直接对经验阶梯曲线精确积分，无需排序构建完整 ROC 曲线。论文实验使用梯形近似，并在 MAD 为零或上下界倒置时做了额外处理。
-因此，在样本较少、大量同分或上界不高于下界时，结果可能不同。计算公式与开发说明见 [英文 README](README.md)。
+- **下界**：MAD 小于 `1e-9` 时，若四分位距（IQR）大于 `1e-9`，用 IQR 的一半替代 MAD；否则使用总体标准差。若标准差也不超过 `1e-9`，则用 `1e-6`。
+- **上界**：超额量少于 5 个或拟合失败时，使用正常分数最大值。若上界不高于下界，则将上界设为下界加 `1e-6`。只有一个正常样本时例外，上下界均取该样本分数。
+- **Bounded AUKS**：`BinaryROC` 将分数大于或等于阈值的样本判为异常。将 ROC 阈值升序排列，保留上下界之间的阈值并补入两个端点。每个端点取不小于该端点的最小 ROC 阈值处的 TPR − FPR，没有这样的阈值时取 0。用梯形法积分，再除以上下界之差。若两者之差不超过 `1e-9`，则直接返回下界处的 TPR − FPR。
+- **AUKS@100%**：`auks_score` 对完整的 ROC 阈值序列做 min-max 归一化，再对 TPR − FPR 做梯形积分。阈值跨度为 0 时返回 0。
+
+两项指标都保留 ROC 在阈值 1 处的初始点，即使预测分数中已有 1。这会影响同分或二值化分数的结果。
+指标理论范围为 `[-1, 1]`。与原实验一致，代码不对输出做截断，上下界非常接近时结果可能受浮点精度影响。
+
+复现参考：使用论文实验的 STFPM 模型在 MVTec AD 的 `bottle` 类别上评估 5,439,488 个测试像素，
+Bounded AUKS 为 `0.5459327101707458`，AUKS@100% 为 `0.22518903017044067`。
+
 
 ## 引用
 

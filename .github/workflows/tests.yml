@@ -16,16 +16,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Build and install the wheel
+      - name: Build the wheel
         run: |
           python -m pip install build pytest
           python -m build
-          python -m pip install dist/*.whl
-      - name: Install optional CPU metrics
+      - name: Install the paper versions on CPU
+        if: matrix.python == '3.10'
+        run: |
+          python -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[paper]"
+      - name: Install with current CPU dependencies
         if: matrix.python == '3.12'
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install torchmetrics
+          python -m pip install dist/*.whl
       - name: Test the installed package
         working-directory: ${{ runner.temp }}
         run: python -m pytest -q "$GITHUB_WORKSPACE/tests"

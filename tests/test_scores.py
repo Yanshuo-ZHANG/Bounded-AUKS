@@ -1,5 +1,3 @@
-from itertools import pairwise
-
 import numpy as np
 import pytest
 from scipy.stats import genpareto
@@ -7,89 +5,73 @@ from scipy.stats import genpareto
 from bounded_auks import auks_score, bounded_auks_score, estimate_bounds
 
 
-def empirical_integral(labels, scores, lower, upper):
-    """Independent reference: integrate TPR - FPR one step at a time."""
-    knots = np.unique(np.r_[lower, scores[(scores > lower) & (scores < upper)], upper])
-    area = 0.0
-    for left, right in pairwise(knots):
-        positive = scores > left
-        area += (right - left) * (positive[labels].mean() - positive[~labels].mean())
-    return area / (upper - lower)
+# Reference outputs from the paper's evaluation code, using float32 predictions.
+@pytest.mark.parametrize(
+    "params, lower, upper, expected",
+    [
+        ({}, 0.34570449590682983, 0.5489803218121538, 0.7567845582962036),
+        ({"alpha": 1.5, "q": 0.005}, 0.305711567401886, 0.5938965026082819, 0.7354482412338257),
+    ],
+)
+def test_experiment_reference(params, lower, upper, expected):
+    rng = np.random.default_rng(42)
+    scores = np.r_[rng.beta(2, 8, 1000), rng.beta(5, 3, 100)].astype(np.float32)
+    labels = np.repeat([0, 1], [1000, 100])
+    assert estimate_bounds(scores[:1000], **params) == pytest.approx((lower, upper))
+    assert bounded_auks_score(labels, scores, **params) == pytest.approx(expected)
+    assert auks_score(labels, scores) == pytest.approx(0.3904441297054291)
 
 
-def test_paper_defaults_and_normal_only_bounds():
-    normal = np.random.default_rng(17).lognormal(size=500)
-    scores = np.r_[normal, 1.0, 3.0, 20.0]
-    labels = np.arange(scores.size) >= normal.size
-    median = np.median(normal)
-    lower = median + 2 * np.median(abs(normal - median))
-    u = np.percentile(normal, 90)
-    excess = normal[normal > u] - u
-    xi, _, sigma = genpareto.fit(excess / excess.max(), floc=0)
-    sigma *= excess.max()
-    upper = u + sigma / xi * ((0.01 * normal.size / excess.size) ** -xi - 1)
-    assert estimate_bounds(normal) == pytest.approx((lower, upper))
-    expected = empirical_integral(labels, scores, lower, upper)
-    assert bounded_auks_score(labels, scores) == pytest.approx(expected)
-    assert bounded_auks_score(labels, scores, alpha=2, q=0.01) == pytest.approx(expected)
+@pytest.mark.parametrize(
+    "scores, n_normal, bounded, full",
+    [
+        # The lower bound is between ROC thresholds; the upper bound is observed.
+        ([0, 0.1, 0.2, 0.3, 0.8, 0.25, 0.5, 0.9], 5, 0.34166667, 0.29),
+        # Ties and a zero MAD, with IQR and standard deviation fallbacks respectively.
+        ([0, 0, 0, 0.5, 0.9, 0.6, 0.7, 0.8], 5, 0.4, 0.3),
+        ([0.1, 0.1, 0.1, 0.1, 0.6, 0.2, 0.7, 0.9], 5, 0.4666667, 0.5185185),
+        # One normal score gives equal bounds. The ROC includes an initial point at 1.
+        ([0.2, 0.8], 1, 0.0, 0.5),
+        ([0, 0, 1, 1], 2, 0.0, 0.0),
+        ([0.1, 0.1, 0.7, 0.9], 2, 1.0, 0.5277778),
+        # Logits are transformed before estimating either bound.
+        ([0, 0, 0, 0, 4, 0, 2, 4], 5, 0.13333334, 0.24083349),
+    ],
+)
+def test_trapezoid_reference(scores, n_normal, bounded, full):
+    labels = np.arange(len(scores)) >= n_normal
+    preds = np.array(scores, dtype=np.float32)
+    assert bounded_auks_score(labels, preds) == pytest.approx(bounded)
+    assert auks_score(labels, preds) == pytest.approx(full)
 
 
-def test_parameters_control_separate_bounds():
-    normal = np.random.default_rng(1).exponential(size=300)
-    low, high = estimate_bounds(normal)
-    lower, same_high = estimate_bounds(normal, alpha=1)
-    same_low, higher = estimate_bounds(normal, q=0.005)
-    assert lower < low == same_low
-    assert higher > high == same_high
-    labels = np.arange(320) >= 300
-    scores = np.r_[normal, np.linspace(0, 6, 20)]
-    assert bounded_auks_score(labels, scores, alpha=1, q=0.005) == pytest.approx(
-        empirical_integral(labels, scores, lower, higher)
-    )
+def test_bounds_fallbacks():
+    assert estimate_bounds([0.25]) == (0.25, 0.25)
+    assert estimate_bounds([0.0, 0.0]) == pytest.approx((2e-6, 3e-6))
+    assert estimate_bounds([0, 0, 0, 0.5, 0.9]) == (0.5, 0.9)
+    assert estimate_bounds([0, 0, 0, 0, 0.5]) == pytest.approx((0.4, 0.5))
+    assert estimate_bounds([0, 0.25, 0.5]) == pytest.approx((0.75, 0.750001))
 
 
-def test_small_score_units_do_not_distort_tail_fit():
-    normal = np.random.default_rng(42).exponential(size=500)
-    expected = np.array(estimate_bounds(normal)) * 1e-10
-    np.testing.assert_allclose(estimate_bounds(normal * 1e-10), expected, rtol=1e-4)
+def test_pixel_and_singleton_dimensions():
+    masks = np.array([[[0, 0], [0, 0]], [[0, 1], [1, 1]]], dtype=bool)
+    maps = np.array([0, 0.125, 0.25, 0.375, 0.75, 0.25, 0.5, 0.875]).reshape(2, 1, 2, 2)
+    assert bounded_auks_score(masks, maps) == pytest.approx(0.3)
+    assert auks_score(masks, maps) == pytest.approx(0.2625)
+
+
+def test_single_class_matches_experiment():
+    scores = np.array([0.1, 0.2, 0.4, 0.9], dtype=np.float32)
+    with pytest.warns(UserWarning):
+        assert bounded_auks_score([0] * 4, scores) == -0.25
+        assert bounded_auks_score([1] * 4, scores) == 0.0
 
 
 def test_inputs_not_mutated():
     scores = np.array([0.0, 0.25, 0.75, 2.0])
     scores.flags.writeable = False
-    assert bounded_auks_score([0, 0, 1, 1], scores) == 1.0
+    bounded_auks_score([0, 0, 1, 1], scores)
     np.testing.assert_array_equal(scores, [0.0, 0.25, 0.75, 2.0])
-
-
-def test_exact_step_integral_with_ties_and_raw_scores():
-    scores = np.array([-1, 0, 0, 1, 4, 0, 1, 3, 5])
-    labels = np.arange(9) >= 5
-    assert estimate_bounds(scores[~labels], alpha=1) == (1, 4)
-    expected = empirical_integral(labels, scores, 1, 4)
-    assert bounded_auks_score(labels, scores, alpha=1) == pytest.approx(expected)
-    assert auks_score(labels, scores) == pytest.approx(empirical_integral(labels, scores, -1, 5))
-    assert auks_score(labels, scores * 3 + 12) == pytest.approx(auks_score(labels, scores))
-
-
-def test_pixel_and_singleton_dimensions():
-    masks = np.array([[[0, 0], [0, 0]], [[0, 1], [1, 1]]], dtype=bool)
-    maps = np.array([0, 0, 0, 0, 4, 0, 2, 4]).reshape(2, 1, 2, 2)
-    assert bounded_auks_score(masks, maps) == pytest.approx(0.3)
-    assert auks_score(masks, maps) == pytest.approx(0.3)
-    assert bounded_auks_score([0, 1], [[0.1], [0.2]]) == 1.0
-
-
-@pytest.mark.parametrize("metric", [auks_score, bounded_auks_score])
-def test_separation_constant_and_identical_distributions(metric):
-    assert metric([0, 0, 1, 1], [0, 0, 1, 1]) == 1.0
-    assert metric([0, 1], [3, 3]) == 0.0
-    assert metric([0, 0, 1, 1], [0, 1, 0, 1]) == 0.0
-    assert metric([0, 0, 0, 0, 1], [0, 0, 0, 1, -1]) < 0
-
-
-def test_coincident_bounds_use_strict_threshold():
-    assert estimate_bounds([0, 1, 2]) == (3, 3)
-    assert bounded_auks_score([0, 0, 0, 1, 1], [0, 1, 2, 3, 4]) == 0.5
 
 
 @pytest.mark.parametrize("metric", [auks_score, bounded_auks_score])
@@ -99,8 +81,6 @@ def test_coincident_bounds_use_strict_threshold():
         ([], [], "empty"),
         ([0, 1], [0], "shape"),
         ([[0, 1], [1, 1]], [0, 0, 1, 1], "shape"),
-        ([0, 0], [0, 1], "both"),
-        ([1, 1], [0, 1], "both"),
         ([0, 255], [0, 1], "0 and 1"),
         ([0, 0.5], [0, 1], "0 and 1"),
         ([0, 1], [0, np.nan], "finite"),
@@ -125,18 +105,22 @@ def test_invalid_q(q):
         estimate_bounds([0, 1], q=q)
 
 
-def test_tail_probability_and_exponential_limit(monkeypatch):
-    normal = np.arange(100)
-    with pytest.raises(ValueError, match="exceedance"):
-        estimate_bounds(normal, q=0.2)
-    monkeypatch.setattr(genpareto, "fit", lambda data, floc: (0, 0, 2 / (99 - 89.1)))
+def test_unscaled_excesses_and_exponential_limit(monkeypatch):
+    normal = np.arange(100, dtype=np.float64)
+
+    def fit(data, floc):
+        assert floc == 0
+        np.testing.assert_allclose(data, np.arange(90, 100) - 89.1)
+        return 1e-11, 0, 2
+
+    monkeypatch.setattr(genpareto, "fit", fit)
     assert estimate_bounds(normal, alpha=0) == pytest.approx((49.5, 89.1 + 2 * np.log(10)))
+    assert estimate_bounds(normal, alpha=0, q=0.2) == pytest.approx((49.5, 89.1 - 2 * np.log(2)))
 
 
-def test_fit_failure_is_visible(monkeypatch):
+def test_fit_failure_uses_normal_maximum(monkeypatch):
     def fail(data, floc):
         raise RuntimeError("fit failed")
 
     monkeypatch.setattr(genpareto, "fit", fail)
-    with pytest.warns(RuntimeWarning, match="maximum"):
-        assert estimate_bounds(np.arange(100), alpha=0) == (49.5, 99)
+    assert estimate_bounds(np.arange(100), alpha=0) == (49.5, 99)
